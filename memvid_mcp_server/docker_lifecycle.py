@@ -7,6 +7,7 @@ Handles Docker installation, container startup/shutdown for memvid MCP server.
 import asyncio
 import logging
 import os
+import platform
 import shutil
 from typing import Optional
 
@@ -32,6 +33,7 @@ class DockerLifecycleManager:
     async def ensure_docker_installed(self) -> bool:
         """Ensure Docker is installed, install if needed."""
         try:
+            # Check if Docker is already installed
             if self.docker_cmd:
                 proc = await asyncio.create_subprocess_exec(
                     self.docker_cmd, "--version",
@@ -43,6 +45,13 @@ class DockerLifecycleManager:
                     logger.info(f"✅ Docker already installed: {self.docker_cmd}")
                     return True
 
+            # Don't try to install Docker on macOS or Windows
+            # Docker Desktop should be installed manually on these platforms
+            if platform.system() in ["Darwin", "Windows"]:
+                logger.warning("⚠️ Docker not found on macOS/Windows. Please install Docker Desktop manually if needed.")
+                return False
+
+            # Only try to install on Linux
             logger.info("🔧 Installing Docker...")
 
             current_user = os.getenv('USER') or os.getenv('USERNAME') or 'ubuntu'
@@ -64,7 +73,7 @@ class DockerLifecycleManager:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE
                 )
-                await proc.wait()
+                await asyncio.wait_for(proc.wait(), timeout=60)
                 if proc.returncode != 0:
                     logger.error(f"Command failed: {cmd}")
                     return False
@@ -72,6 +81,9 @@ class DockerLifecycleManager:
             self.docker_cmd = self._find_docker_command()
             return self.docker_cmd is not None
 
+        except asyncio.TimeoutError:
+            logger.error("Docker installation timeout")
+            return False
         except Exception as e:
             logger.error(f"Docker installation failed: {e}")
             return False
